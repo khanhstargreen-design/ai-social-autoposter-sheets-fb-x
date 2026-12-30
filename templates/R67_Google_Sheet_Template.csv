@@ -1,0 +1,4 @@
+post_id,status,topic,key_facts,tone,fb_page_id,fb_post_text,x_post_text,fb_post_id,x_tweet_id,posted_at
+POST-001,READY,3 Time-Saving AI Tips for Small Business Owners,"Automate daily social drafts from Google Sheets; Repurpose 1 core idea for both Facebook and X; Keep monthly tool costs under $10",Friendly & practical,YOUR_FB_PAGE_ID,,,,,
+POST-002,READY,Why Consistent Posting Beats Viral Luck,"Posting 1-3 valuable updates daily builds trust; Audience remembers brands that show up every week; Ask 1 clear question at the end of every post",Insightful & concise,YOUR_FB_PAGE_ID,,,,,
+POST-003,DRAFT,Behind the Scenes: Our Simple Content System,"One spreadsheet drives our entire weekly social calendar; Human review takes 2 minutes; Zero complex dashboards needed",Conversational,YOUR_FB_PAGE_ID,,,,,

@@ -1,0 +1,285 @@
+{
+  "name": "R67 - Workflow 2 (Advanced) - Watch X Accounts & Smart Quote/Comment",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 12
+            }
+          ]
+        }
+      },
+      "id": "r67-w2-schedule",
+      "name": "Schedule (2 Scans / Day to Keep X Cost Low)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Watchlist_X",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "active",
+              "lookupValue": "TRUE"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "r67-w2-watchlist",
+      "name": "Google Sheets - Read Target X Accounts",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        240,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.x.com/2/users/{{ $json.x_user_id }}/tweets",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "twitterOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "max_results",
+              "value": "5"
+            },
+            {
+              "name": "exclude",
+              "value": "retweets,replies"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "r67-w2-fetch-tweets",
+      "name": "X API v2 - Fetch Latest 5 Posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"Review this X post from a watched account. Return STRICT JSON: {\\\"should_repost\\\": boolean, \\\"quote_comment\\\": string}. Only set should_repost=true if it is informative, non-controversial, and relevant to our niche. quote_comment must be a thoughtful English question or short insight under 220 characters. Original post: \" + ($json.data?.[0]?.text || \"\")\n    }]\n  }],\n  \"generationConfig\": {\n    \"responseMimeType\": \"application/json\"\n  }\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "r67-w2-ai-filter",
+      "name": "AI Relevance Filter & Comment Writer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        740,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const watch = $('Google Sheets - Read Target X Accounts').first().json;\nconst latest = $('X API v2 - Fetch Latest 5 Posts').first().json?.data?.[0];\nconst raw = $input.first().json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nconst ai = JSON.parse(raw);\nif (!latest || !ai.should_repost || latest.id === watch.last_tweet_id) {\n  return [];\n}\nreturn [{\n  json: {\n    source_handle: watch.handle,\n    target_tweet_id: latest.id,\n    quote_comment: String(ai.quote_comment || '').slice(0, 240),\n    mode: (watch.mode || 'APPROVAL').toUpperCase()\n  }\n}];"
+      },
+      "id": "r67-w2-dedupe",
+      "name": "Dedupe & Route (AUTO vs APPROVAL)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.mode }}",
+              "operation": "equals",
+              "value2": "AUTO"
+            }
+          ]
+        }
+      },
+      "id": "r67-w2-if-auto",
+      "name": "If Mode == AUTO",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.x.com/2/tweets",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "twitterOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": {{ JSON.stringify($json.quote_comment) }},\n  \"quote_tweet_id\": {{ JSON.stringify($json.target_tweet_id) }}\n}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "r67-w2-quote-tweet",
+      "name": "Publish Quote Tweet on X",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1480,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Repost_Approval_Queue",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "source_handle": "={{ $json.source_handle }}",
+            "target_tweet_id": "={{ $json.target_tweet_id }}",
+            "suggested_comment": "={{ $json.quote_comment }}",
+            "status": "PENDING_REVIEW"
+          }
+        },
+        "options": {}
+      },
+      "id": "r67-w2-queue-approval",
+      "name": "Google Sheets - Save for 1-Click Approval",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1480,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule (2 Scans / Day to Keep X Cost Low)": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Read Target X Accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Read Target X Accounts": {
+      "main": [
+        [
+          {
+            "node": "X API v2 - Fetch Latest 5 Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "X API v2 - Fetch Latest 5 Posts": {
+      "main": [
+        [
+          {
+            "node": "AI Relevance Filter & Comment Writer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Relevance Filter & Comment Writer": {
+      "main": [
+        [
+          {
+            "node": "Dedupe & Route (AUTO vs APPROVAL)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dedupe & Route (AUTO vs APPROVAL)": {
+      "main": [
+        [
+          {
+            "node": "If Mode == AUTO",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Mode == AUTO": {
+      "main": [
+        [
+          {
+            "node": "Publish Quote Tweet on X",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google Sheets - Save for 1-Click Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

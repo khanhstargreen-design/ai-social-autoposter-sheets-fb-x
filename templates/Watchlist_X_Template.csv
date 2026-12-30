@@ -1,0 +1,3 @@
+handle,x_user_id,active,mode,last_tweet_id,notes
+@example_industry_leader,1234567890,TRUE,APPROVAL,,Watch for high-value industry insights
+@example_partner_brand,9876543210,TRUE,AUTO,,Auto-quote helpful product tips

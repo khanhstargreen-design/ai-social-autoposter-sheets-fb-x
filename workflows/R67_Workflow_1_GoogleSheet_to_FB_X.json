@@ -1,0 +1,290 @@
+{
+  "name": "R67 - Workflow 1 - Google Sheet to AI to Facebook Page & X",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 8
+            }
+          ]
+        }
+      },
+      "id": "r67-w1-schedule",
+      "name": "Schedule (1-3 Posts / Day)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Content_Queue",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "status",
+              "lookupValue": "READY"
+            }
+          ]
+        },
+        "options": {
+          "returnFirstMatch": true
+        }
+      },
+      "id": "r67-w1-read-sheet",
+      "name": "Google Sheets - Get Next READY Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        240,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "key",
+              "value": "={{ $env.GEMINI_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [{\n      \"text\": \"You are a social media manager for a Canadian brand. Return STRICT JSON with keys facebook_post and x_post only. Rules: Write in natural English. facebook_post should be 2-4 engaging sentences with a clear question or CTA. x_post MUST be under 260 characters, punchy, NO external URLs (to keep X API cost at $0.015/post). Topic: \" + $json.topic + \". Key Facts: \" + $json.key_facts + \". Tone: \" + ($json.tone || \"Friendly & helpful\")\n    }]\n  }],\n  \"generationConfig\": {\n    \"responseMimeType\": \"application/json\"\n  }\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "r67-w1-gemini",
+      "name": "AI Writer (Gemini Flash - Low Cost)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const sheetRow = $('Google Sheets - Get Next READY Row').first().json;\nconst rawText = $input.first().json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';\nconst parsed = JSON.parse(rawText);\nconst fbPost = String(parsed.facebook_post || '').trim();\nlet xPost = String(parsed.x_post || '').trim();\nif (xPost.length > 275) {\n  xPost = xPost.slice(0, 272) + '...';\n}\nreturn [{\n  json: {\n    row_number: sheetRow.row_number,\n    post_id: sheetRow.post_id,\n    page_id: sheetRow.fb_page_id || $env.FB_PAGE_ID,\n    facebook_post: fbPost,\n    x_post: xPost,\n    posted_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "r67-w1-parse",
+      "name": "Parse & Guard Length (X <= 275 chars)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "httpRequestMethod": "POST",
+        "graphApiVersion": "v22.0",
+        "node": "={{ $json.page_id }}",
+        "edge": "feed",
+        "options": {
+          "queryParameters": {
+            "parameter": [
+              {
+                "name": "message",
+                "value": "={{ $json.facebook_post }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "r67-w1-fb-post",
+      "name": "Publish to Facebook Page",
+      "type": "n8n-nodes-base.facebookGraphApi",
+      "typeVersion": 1,
+      "position": [
+        980,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.x.com/2/tweets",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "twitterOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": {{ JSON.stringify($json.x_post) }}\n}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "r67-w1-x-post",
+      "name": "Publish to X (API v2)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combinationMode": "mergeByPosition",
+        "options": {}
+      },
+      "id": "r67-w1-merge",
+      "name": "Merge Publish Results",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1220,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Content_Queue",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "post_id": "={{ $('Parse & Guard Length (X <= 275 chars)').first().json.post_id }}",
+            "status": "POSTED",
+            "fb_post_text": "={{ $('Parse & Guard Length (X <= 275 chars)').first().json.facebook_post }}",
+            "x_post_text": "={{ $('Parse & Guard Length (X <= 275 chars)').first().json.x_post }}",
+            "fb_post_id": "={{ $('Publish to Facebook Page').first().json.id || '' }}",
+            "x_tweet_id": "={{ $('Publish to X (API v2)').first().json.data?.id || '' }}",
+            "posted_at": "={{ $('Parse & Guard Length (X <= 275 chars)').first().json.posted_at }}"
+          },
+          "matchingColumns": [
+            "post_id"
+          ]
+        },
+        "options": {}
+      },
+      "id": "r67-w1-update-sheet",
+      "name": "Google Sheets - Mark POSTED & Log IDs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1460,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule (1-3 Posts / Day)": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Get Next READY Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Get Next READY Row": {
+      "main": [
+        [
+          {
+            "node": "AI Writer (Gemini Flash - Low Cost)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Writer (Gemini Flash - Low Cost)": {
+      "main": [
+        [
+          {
+            "node": "Parse & Guard Length (X <= 275 chars)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Guard Length (X <= 275 chars)": {
+      "main": [
+        [
+          {
+            "node": "Publish to Facebook Page",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Publish to X (API v2)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish to Facebook Page": {
+      "main": [
+        [
+          {
+            "node": "Merge Publish Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish to X (API v2)": {
+      "main": [
+        [
+          {
+            "node": "Merge Publish Results",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Publish Results": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Mark POSTED & Log IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
